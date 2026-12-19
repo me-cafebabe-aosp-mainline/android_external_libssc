@@ -406,8 +406,10 @@ ssc_client_dispose (GObject *object)
 	priv = ssc_client_get_instance_private (SSC_CLIENT (object));
 
 	if (!priv->qmi_client_ssc) {
+		/* The QRTR bus holds a socket and its service lookup in the
+		 * kernel, so release it even when no SSC client was created. */
 		g_debug ("No SSC QMI client to release.");
-		return;
+		goto out;
 	}
 
 	ssc_common_init_sync_context (&ctx);
@@ -446,13 +448,21 @@ ssc_client_dispose (GObject *object)
 	if (!qmi_device_close_finish (priv->device, ctx.result, &error))
 		g_warning ("Could not close SSC QMI client: %s\n", error->message);
 
+	ssc_common_clear_sync_context (&ctx);
+
 	g_clear_object (&priv->qmi_client_ssc);
+
+out:
 	g_clear_object (&priv->device);
+
+	/* Each QRTR node on the bus holds a reference to the bus, so an
+	 * unref alone never frees it. Dispose it to drop the nodes and close
+	 * its socket, which also removes its lookup from the kernel. */
+	if (priv->bus)
+		g_object_run_dispose (G_OBJECT (priv->bus));
 	g_clear_object (&priv->bus);
 
 	G_OBJECT_CLASS (ssc_client_parent_class)->dispose (object);
-
-	ssc_common_clear_sync_context (&ctx);
 }
 
 static void
